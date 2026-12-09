@@ -1,0 +1,376 @@
+"""
+年报棱镜 ReportLens
+上市公司年报的文本解读与市场反应 —— 基于事件研究法的多行业分析
+数据来源：Tushare Pro 公开接口（真实快照，随仓库上传）
+"""
+import sys
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+from ai_reader import build_prompt, llm_summary, rule_based_summary  # noqa: E402
+
+plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "PingFang SC", "Arial Unicode MS"]
+plt.rcParams["axes.unicode_minus"] = False
+
+st.set_page_config(
+    page_title="年报棱镜 ReportLens",
+    page_icon="📊",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+DATA = ROOT / "data"
+
+
+@st.cache_data
+def load_all():
+    events = pd.read_csv(DATA / "events.csv")
+    paths = pd.read_csv(DATA / "car_paths.csv")
+    texts = pd.read_csv(DATA / "annual_texts.csv")
+    ind = pd.read_csv(DATA / "industry_summary.csv")
+    uni = pd.read_csv(DATA / "universe.csv")
+    return events, paths, texts, ind, uni
+
+
+events, paths, texts, ind, uni = load_all()
+
+# ---------- 侧边栏：全局筛选 ----------
+st.sidebar.title("📊 年报棱镜")
+st.sidebar.caption("ReportLens · 年报文本解读与市场反应")
+st.sidebar.divider()
+
+industries = sorted(events.industry.dropna().unique().tolist())
+sel_ind = st.sidebar.selectbox("选择行业", ["全部行业"] + industries)
+
+pool = events if sel_ind == "全部行业" else events[events.industry == sel_ind]
+name_map = pool.drop_duplicates("ts_code").set_index("ts_code")["name"].to_dict()
+sel_code = st.sidebar.selectbox("选择公司", list(name_map), format_func=lambda c: name_map[c])
+
+company_events = pool[pool.ts_code == sel_code].sort_values("year")
+year_opts = company_events.year.tolist()
+sel_year = st.sidebar.selectbox("选择年报年份", year_opts)
+cur = company_events[company_events.year == sel_year].iloc[0]
+cur_text = texts[(texts.ts_code == sel_code) & (texts.year == sel_year)]
+text_row = cur_text.iloc[0].to_dict() if len(cur_text) else {}
+
+st.sidebar.divider()
+st.sidebar.caption(
+    f"数据快照：{len(events)} 个年报披露事件 · {events.ts_code.nunique()} 家公司 · "
+    f"{events.industry.nunique()} 个行业 · 2019–2025"
+)
+st.sidebar.download_button(
+    "下载事件研究数据",
+    events.to_csv(index=False).encode("utf-8-sig"),
+    "reportlens_events.csv",
+    "text/csv",
+    width='stretch',
+)
+
+# ---------- 顶部标题 ----------
+st.title("年报棱镜 · 把年报和市场反应放在同一束光下")
+st.caption(
+    "选一家公司和一个年报年份，看三件事：这份年报说了什么、披露前后股价相对大盘有没有异常波动、"
+    "同类行业又是什么表现。所有数字来自真实公开数据。"
+)
+
+tabs = st.tabs([
+    "① 项目介绍",
+    "② 年报文本解读",
+    "③ 事件研究 AR/CAR",
+    "④ 多行业对比",
+    "⑤ 数据与方法",
+])
+
+# ==================================================================
+# Tab 1 项目介绍
+# ==================================================================
+with tabs[0]:
+    st.subheader("为什么做这个：一个看不懂报表的会计学生的真实困惑")
+    st.write(
+        "学会计的时候，教材教我怎么读三大报表；可真正打开一家上市公司的年报，密密麻麻的指标和术语还是让人发懵。"
+        "我持有的 600500.SH 中化国际，年报出来后股价有反应，我却说不清\"这份报表到底是好是坏\"，"
+        "更没法向别人解释\"该买还是该卖\"。年报棱镜就是想把这个困惑做成一个能演示的工具："
+        "**把年报的经营信息，和披露前后市场的真实反应，摆在一起看**。"
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("覆盖行业", f"{events.industry.nunique()} 个")
+    c2.metric("年报事件", f"{len(events)} 个")
+    c3.metric("样本公司", f"{events.ts_code.nunique()} 家")
+    c4.metric("数据跨度", "2019–2025")
+
+    st.markdown("#### 它能回答的三个问题")
+    q1, q2, q3 = st.columns(3)
+    with q1:
+        st.markdown("**Q1 年报说了什么？**")
+        st.caption("把关键财务指标转成一段可读的年报摘要，用词云和 AI 解读快速抓住经营重点。")
+    with q2:
+        st.markdown("**Q2 市场买账吗？**")
+        st.caption("用事件研究法算披露前后 11 个交易日的超额收益（AR/CAR），看股价相对大盘的异常波动。")
+    with q3:
+        st.markdown("**Q3 同行怎么样？**")
+        st.caption("把 10 个行业的 CAR 放一起对比，观察年报披露效应有没有行业差异。")
+
+    st.info(
+        "定位说明：这是一个课程演示项目，输出用于学习\"文本如何变成数据、市场如何消化信息\"，"
+        "不构成任何投资建议。可读性与诚实性优先——没有的数据就明确说没有，不用模拟数据冒充真实结论。"
+    )
+
+# ==================================================================
+# Tab 2 年报文本解读
+# ==================================================================
+with tabs[1]:
+    st.subheader(f"{name_map.get(sel_code, sel_code)} · {sel_year} 年年报文本解读")
+    if text_row:
+        st.markdown("**年报摘要（由真实财务指标结构化转写）**")
+        st.write(text_row.get("text", ""))
+
+        # 关键指标卡片
+        k1, k2, k3, k4 = st.columns(4)
+        for col, key, label, unit in [
+            (k1, "roe", "净资产收益率", "%"),
+            (k2, "eps", "每股收益", "元"),
+            (k3, "grossprofit_margin", "销售毛利率", "%"),
+            (k4, "debt_to_assets", "资产负债率", "%"),
+        ]:
+            v = text_row.get(key)
+            if v is not None and str(v) != "nan":
+                col.metric(label, f"{float(v):.2f}{unit}")
+
+        st.divider()
+        st.markdown("#### NLP 词频：年报摘要里的高频词")
+        st.caption("用课上学的 jieba 分词 + 停用词表，把年报文本拆成词，看看反复出现的是哪些概念。")
+
+        # jieba 分词 + 词频（课上 W9 技能）
+        try:
+            import jieba
+            stop_path = ROOT / "data" / "stopwords.txt"
+            stop = set()
+            if stop_path.exists():
+                stop = {w.strip() for w in stop_path.read_text(encoding="utf-8").splitlines() if w.strip()}
+            tokens = [
+                w for w in jieba.lcut(text_row.get("text", ""))
+                if w.strip() and w not in stop and len(w.strip()) > 1 and not w.strip().isdigit()
+            ]
+            from collections import Counter
+            freq = Counter(tokens).most_common(12)
+            if freq:
+                Words, Cnts = zip(*freq)
+                fig, ax = plt.subplots(figsize=(7, 4))
+                ax.barh(range(len(Words))[::-1], Cnts, color="#4C78A8")
+                ax.set_yticks(range(len(Words))[::-1])
+                ax.set_yticklabels(Words)
+                ax.set_xlabel("出现次数")
+                ax.set_title("年报摘要高频词 Top 12")
+                for i, v in enumerate(Cnts):
+                    ax.text(v, len(Words) - 1 - i, f" {v}", va="center", fontsize=9)
+                st.pyplot(fig, width='stretch')
+        except Exception as exc:  # noqa: BLE001
+            st.caption(f"分词模块不可用：{exc}")
+
+        st.divider()
+        st.markdown("#### AI 解读")
+        st.caption("有 API Key 时调用大模型解读；没有 Key 时自动用规则解读（同样基于真实数字）。")
+
+        # 双模式：Secrets / 环境变量 → LLM，否则规则降级
+        api_key = ""
+        try:
+            api_key = st.secrets.get("DEEPSEEK_API_KEY", "")
+        except Exception:  # noqa: BLE001
+            pass
+        if not api_key:
+            import os
+            api_key = os.getenv("DEEPSEEK_API_KEY", "")
+
+        base_url = "https://api.deepseek.com"
+        model = "deepseek-chat"
+        try:
+            base_url = st.secrets.get("LLM_BASE_URL", base_url)
+            model = st.secrets.get("LLM_MODEL", model)
+        except Exception:  # noqa: BLE001
+            pass
+
+        prompt = build_prompt(
+            name_map.get(sel_code, sel_code),
+            cur.industry,
+            sel_year,
+            text_row,
+            cur.to_dict(),
+        )
+        with st.expander("查看发送给 AI 的内容"):
+            st.code(prompt, language=None)
+
+        col_a, col_b = st.columns([1, 1])
+        with col_a:
+            if st.button("生成 AI 解读", width='stretch', disabled=not api_key):
+                with st.spinner("AI 正在阅读年报…"):
+                    try:
+                        ans = llm_summary(prompt, api_key, base_url, model)
+                        st.write(ans)
+                    except Exception as exc:  # noqa: BLE001
+                        st.warning(f"AI 请求失败（{str(exc)[:80]}），已自动降级为规则解读。")
+                        st.write(rule_based_summary(text_row, cur.to_dict()))
+        with col_b:
+            if st.button("查看规则解读", width='stretch'):
+                st.write(rule_based_summary(text_row, cur.to_dict()))
+
+        if not api_key:
+            st.info(
+                "当前未配置 DEEPSEEK_API_KEY，AI 按钮不可用；规则解读可直接使用。"
+                "在 Streamlit Secrets 配好 Key 后即可解锁大模型解读。"
+            )
+    else:
+        st.warning("该公司该年份暂无财务指标文本快照。")
+
+# ==================================================================
+# Tab 3 事件研究 AR/CAR
+# ==================================================================
+with tabs[2]:
+    st.subheader(f"{name_map.get(sel_code, sel_code)} · {sel_year} 年报披露的市场反应")
+    st.caption(
+        "事件日 = 年报实际披露日；用沪深300 市场模型（估计窗 [−120,−11]）估算正常收益，"
+        "超额收益 AR = 实际收益 − 正常收益，CAR 为事件窗内 AR 的累加。"
+    )
+
+    m1, m2, m3 = st.columns(3)
+    car_val = cur.car
+    m1.metric("事件窗 CAR [−5,+5]", f"{car_val:+.2%}",
+              delta="正向反应" if car_val > 0 else "负向反应", delta_color="normal")
+    m2.metric("t 统计量", f"{cur.t_stat:.2f}")
+    m3.metric("p 值", f"{cur.p_value:.3f}",
+              "显著" if cur.p_value < 0.05 else "不显著")
+
+    # CAR / AR 路径图
+    seg = paths[(paths.ts_code == sel_code) & (paths.year == sel_year)].sort_values("rel")
+    if len(seg):
+        c1, c2 = st.columns(2)
+        with c1:
+            fig, ax = plt.subplots(figsize=(7, 4))
+            ax.plot(seg.rel, seg.car * 100, marker="o", color="#4C78A8", linewidth=2)
+            ax.axhline(0, color="gray", linewidth=0.8)
+            ax.axvline(0, color="red", linestyle="--", alpha=0.6, label="披露日")
+            ax.set_xlabel("相对披露日的交易日")
+            ax.set_ylabel("累计超额收益 CAR（%）")
+            ax.set_title(f"{name_map.get(sel_code, sel_code)} {sel_year} 年报 · CAR 路径")
+            ax.legend()
+            st.pyplot(fig, width='stretch')
+        with c2:
+            fig, ax = plt.subplots(figsize=(7, 4))
+            colors = ["#E45756" if v > 0 else "#54A24B" for v in seg.ar]
+            ax.bar(seg.rel, seg.ar * 100, color=colors)
+            ax.axhline(0, color="gray", linewidth=0.8)
+            ax.axvline(0, color="red", linestyle="--", alpha=0.6)
+            ax.set_xlabel("相对披露日的交易日")
+            ax.set_ylabel("每日超额收益 AR（%）")
+            ax.set_title("每日 AR（红=正 / 绿=负）")
+            st.pyplot(fig, width='stretch')
+
+    # 模型参数表
+    st.markdown("#### 市场模型估计结果")
+    st.dataframe(
+        pd.DataFrame([{
+            "公司": cur.name, "行业": cur.industry, "年报年份": int(cur.year),
+            "披露日": str(cur.event_date), "估计窗交易日": int(cur.n_est),
+            "α": f"{cur.alpha:.5f}", "β": f"{cur.beta:.3f}", "R²": f"{cur.r2:.3f}",
+            "CAR[−5,+5]": f"{cur.car:+.2%}", "p 值": f"{cur.p_value:.3f}",
+        }]),
+        hide_index=True, width='stretch',
+    )
+    st.caption(
+        "读数提示：CAR 为正是披露窗口股价跑赢大盘（异常上涨），为负则跑输。"
+        "p<0.05 才认为异常收益统计显著；单个事件受同期消息影响，不能单独当作因果结论。"
+    )
+
+# ==================================================================
+# Tab 4 多行业对比
+# ==================================================================
+with tabs[3]:
+    st.subheader("行业异质性：年报披露效应因行业而异吗？")
+    st.caption("把 10 个行业的平均 CAR 放在同一张图里，观察哪些行业对年报披露反应更强。")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        d = ind.sort_values("mean_car")
+        fig, ax = plt.subplots(figsize=(7, 5))
+        colors = ["#E45756" if v > 0 else "#54A24B" for v in d.mean_car]
+        ax.barh(d.industry, d.mean_car * 100, color=colors)
+        ax.axvline(0, color="gray", linewidth=0.8)
+        ax.set_xlabel("行业平均 CAR（%）")
+        ax.set_title(f"各行业年报披露平均 CAR · 共 {int(ind.n.sum())} 个事件")
+        st.pyplot(fig, width='stretch')
+    with c2:
+        st.markdown("**行业明细**")
+        show = ind.copy()
+        show["平均CAR"] = (show.mean_car * 100).round(2).astype(str) + "%"
+        show["正向反应占比"] = (show.pos_rate * 100).round(0).astype(int).astype(str) + "%"
+        show["平均β"] = show.mean_beta.round(2)
+        st.dataframe(
+            show[["industry", "n", "平均CAR", "正向反应占比", "平均β"]]
+            .rename(columns={"industry": "行业", "n": "事件数"}),
+            hide_index=True, width='stretch',
+        )
+
+    st.divider()
+    st.markdown("#### 全部事件的 CAR 分布")
+    fig, ax = plt.subplots(figsize=(9, 4))
+    ax.hist(events.car * 100, bins=20, color="#4C78A8", edgecolor="white")
+    ax.axvline(0, color="gray", linewidth=0.8)
+    ax.set_xlabel("事件窗 CAR（%）")
+    ax.set_ylabel("事件数")
+    ax.set_title(f"{len(events)} 个年报披露事件的 CAR 分布")
+    st.pyplot(fig, width='stretch')
+    st.caption(
+        f"全部 {len(events)} 个事件中，{(events.car > 0).mean():.0%} 的 CAR 为正；"
+        f"{(events.p_value < 0.05).mean():.0%} 在 5% 水平显著。"
+        "分布围绕 0 附近，说明年报披露本身并不总能带来稳定的异常收益——这正是一个诚实的结论。"
+    )
+    st.download_button(
+        "下载行业汇总",
+        ind.to_csv(index=False).encode("utf-8-sig"),
+        "reportlens_industry.csv", "text/csv",
+    )
+
+# ==================================================================
+# Tab 5 数据与方法
+# ==================================================================
+with tabs[4]:
+    st.subheader("数据来源、方法与局限")
+    st.markdown("""
+    **数据来源（全部为公开免费接口，真实快照）**
+    - 个股日行情、行业分类、财务指标：`Tushare Pro`
+    - 市场指数：`沪深300（000300.SH）`，用于市场模型计算正常收益
+    - 年报事件日：`Tushare 披露日期（disclosure_date）` 的年报实际披露日；遇非交易日顺延
+
+    **方法**
+    1. 市场模型：用估计窗 [−120, −11] 的交易日数据回归 `R_i = α + β·R_m`
+    2. 超额收益：`AR = 实际收益 − (α + β·市场收益)`
+    3. 累计超额收益：`CAR = Σ AR`，事件窗 [−5, +5]；另取 [−1,+1]、[0,+5] 作稳健对照
+    4. 显著性：对 CAR 做 t 检验（基于估计窗残差标准差）
+    5. 文本：财务指标结构化转写为年报摘要 → jieba 分词/词频 → 规则解读 或 LLM 解读
+    """)
+
+    st.markdown("**这不是什么 / 局限（诚实清单）**")
+    st.warning("""
+    - 年报全文公告接口无访问权限，文本解读基于**真实财务指标转写**，不是年报原文 NLP；
+    - 事件研究为小样本（每行业约 5 个事件），且估计窗可能受同期其他公告污染；
+    - CAR 围绕 0 分布，多数事件统计不显著，不宜据此做因果推断；
+    - 未考虑分红送转、停复牌等复权口径细节；
+    - 所有输出**不构成任何买卖建议**。
+    """)
+
+    st.markdown("**如何运行**")
+    st.code(
+        "pip install -r requirements.txt\n"
+        "streamlit run app.py",
+        language="bash",
+    )
+    st.caption(
+        f"数据快照文件：events.csv（{len(events)} 行）、car_paths.csv（{len(paths)} 行）、"
+        f"annual_texts.csv（{len(texts)} 行）。token 仅本地构建脚本使用，不进入仓库与部署端。"
+    )
