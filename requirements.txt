@@ -1,4 +1,6 @@
-streamlit>=1.30
+# 必须 >=1.49：代码用到 width="stretch"（st.pyplot/st.button/st.dataframe 等），
+# 该参数在 1.49.0 才引入，<1.49 会抛 TypeError: unexpected keyword argument 'width'
+streamlit>=1.49
 pandas>=2.0
 numpy>=1.24
 matplotlib>=3.7

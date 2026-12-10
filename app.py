@@ -210,6 +210,7 @@ with tabs[1]:
                 for i, v in enumerate(Cnts):
                     ax.text(v, len(Words) - 1 - i, f" {v}", va="center", fontsize=9)
                 st.pyplot(fig, width='stretch')
+                plt.close(fig)
         except Exception as exc:  # noqa: BLE001
             st.caption(f"分词模块不可用：{exc}")
 
@@ -230,19 +231,31 @@ with tabs[1]:
         with st.expander("查看发送给 AI 的内容"):
             st.code(prompt, language=None)
 
+        # 解读结果按「公司+年份」持久化，避免后续 rerun（切换侧栏/点另一个按钮）把结果冲掉
+        summary_key = f"reportlens_summary_{sel_code}_{sel_year}"
+        saved = st.session_state.setdefault(summary_key, {})
+
         col_a, col_b = st.columns([1, 1])
         with col_a:
             if st.button("生成 AI 解读", width='stretch', disabled=not api_key):
                 with st.spinner("AI 正在阅读年报…"):
                     try:
-                        ans = llm_summary(prompt, api_key, base_url, model)
-                        st.write(ans)
+                        saved.update(text=llm_summary(prompt, api_key, base_url, model),
+                                     label="AI 解读", degraded=False)
                     except Exception as exc:  # noqa: BLE001
                         st.warning(f"AI 请求失败（{str(exc)[:80]}），已自动降级为规则解读。")
-                        st.write(rule_based_summary(text_row, cur.to_dict()))
+                        saved.update(text=rule_based_summary(text_row, cur.to_dict()),
+                                     label="规则解读（AI 请求失败后降级）", degraded=True)
         with col_b:
             if st.button("查看规则解读", width='stretch'):
-                st.write(rule_based_summary(text_row, cur.to_dict()))
+                saved.update(text=rule_based_summary(text_row, cur.to_dict()),
+                             label="规则解读", degraded=False)
+
+        if saved.get("text"):
+            st.markdown(f"**{saved.get('label', '解读')}**")
+            st.write(saved["text"])
+            if saved.get("degraded"):
+                st.caption("（本次为降级结果：AI 请求失败，已自动改用规则解读）")
 
         if not api_key:
             st.info(
@@ -284,6 +297,7 @@ with tabs[2]:
             ax.set_title(f"{name_map.get(sel_code, sel_code)} {sel_year} 年报 · CAR 路径")
             ax.legend()
             st.pyplot(fig, width='stretch')
+            plt.close(fig)
         with c2:
             fig, ax = plt.subplots(figsize=(7, 4))
             colors = ["#E45756" if v > 0 else "#54A24B" for v in seg.ar]
@@ -294,6 +308,7 @@ with tabs[2]:
             ax.set_ylabel("每日超额收益 AR（%）")
             ax.set_title("每日 AR（红=正 / 绿=负）")
             st.pyplot(fig, width='stretch')
+            plt.close(fig)
 
     # 模型参数表
     st.markdown("#### 市场模型估计结果")
@@ -328,6 +343,7 @@ with tabs[3]:
         ax.set_xlabel("行业平均 CAR（%）")
         ax.set_title(f"各行业年报披露平均 CAR · 共 {int(ind.n.sum())} 个事件")
         st.pyplot(fig, width='stretch')
+        plt.close(fig)
     with c2:
         st.markdown("**行业明细**")
         show = ind.copy()
@@ -349,6 +365,7 @@ with tabs[3]:
     ax.set_ylabel("事件数")
     ax.set_title(f"{len(events)} 个年报披露事件的 CAR 分布")
     st.pyplot(fig, width='stretch')
+    plt.close(fig)
     st.caption(
         f"全部 {len(events)} 个事件中，{(events.car > 0).mean():.0%} 的 CAR 为正；"
         f"{(events.p_value < 0.05).mean():.0%} 在 5% 水平显著。"
@@ -435,10 +452,13 @@ with tabs[5]:
             cands = []
             st.warning(f"名单检索异常（{type(exc).__name__}），可直接输入股票代码分析。")
         if cands:
+            # key 绑定查询词：换词时重建 widget，避免 Streamlit 按旧 index 保留状态而错选公司
             chosen = st.selectbox(
                 "匹配到的公司（默认选第一个，可直接分析）",
                 cands,
                 format_func=lambda x: f"{x['name']}（{x['ts_code']}，{x.get('industry', '')}）",
+                key=f"reportlens_cand_{q}",
+                index=0,
             )
         else:
             # 没匹配到名称，但输入是 6 位 A 股代码时，允许按代码直接分析
@@ -481,9 +501,25 @@ with tabs[5]:
         k1, k2, k3, k4 = st.columns(4)
         car_v = lr.get("car", float("nan"))
         p_v = lr.get("p_value", float("nan"))
-        k1.metric("事件窗 CAR [−5,+5]", f"{car_v:+.2%}",
-                  delta="正向反应" if car_v > 0 else "负向反应")
-        k2.metric("p 值", f"{p_v:.3f}", "显著" if p_v < 0.05 else "不显著")
+
+        def _ok(v):
+            """实时路径下 CAR/p 值可能为 NaN，缺失时显示 — 而不是 nan 或误报『不显著』。"""
+            try:
+                return v is not None and np.isfinite(float(v))
+            except (TypeError, ValueError):
+                return False
+
+        if _ok(car_v):
+            k1.metric("事件窗 CAR [−5,+5]", f"{float(car_v):+.2%}",
+                      delta="正向反应" if float(car_v) > 0 else "负向反应")
+        else:
+            k1.metric("事件窗 CAR [−5,+5]", "—", "数据缺失")
+
+        if _ok(p_v):
+            k2.metric("p 值", f"{float(p_v):.3f}",
+                      "显著" if float(p_v) < 0.05 else "不显著")
+        else:
+            k2.metric("p 值", "—", "无法检验")
         for col, key, label, unit in [
             (k3, "roe", "净资产收益率", "%"),
             (k4, "eps", "每股收益", "元"),
@@ -508,6 +544,7 @@ with tabs[5]:
             ax.set_title(f"{lr['name']} {lr['year']} 年报 · CAR 路径")
             ax.legend()
             st.pyplot(fig, width="stretch")
+            plt.close(fig)
 
         st.divider()
 
