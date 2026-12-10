@@ -18,15 +18,29 @@
 
 | 文件 | 内容 | 规模 |
 |---|---|---|
-| `data/events.csv` | 年报披露事件 + 事件研究结果（CAR/t/p/β） | 115 行 |
-| `data/car_paths.csv` | 每个事件的 AR/CAR 逐日路径 | 2415 行 |
-| `data/annual_texts.csv` | 财务指标转写的年报摘要文本 | 115 行 |
+| `data/events.csv` | 年报披露事件 + 事件研究结果（CAR/t/p/β），覆盖 2020–2025 年报 | 138 行 |
+| `data/car_paths.csv` | 每个事件的 AR/CAR 逐日路径 | 2898 行 |
+| `data/annual_texts.csv` | 财务指标转写的年报摘要文本 | 138 行 |
 | `data/industry_summary.csv` | 16 个行业的异质性汇总 | 16 行 |
 | `data/stock_list.csv` | **全量 A 股名单**（代码/名称/行业），供第 6 页离线搜索 | 5583 行 |
 | `data/universe.csv` / `market.csv` | 23 只样本股与市场指数 | — |
 
 - 行情、行业、财务指标、披露日期来自 **Tushare Pro** 公开接口；市场基准为 **沪深300（000300.SH）**。
-- `build_data.py` 是本地数据构建脚本（批量预生成快照）；`live_data.py` 是运行时的动态取数模块。
+- **已纳入 2025 年报**（报告期 20251231，于 2026 年 3–4 月披露）；报告期 2026 的年报需到 2027 年才披露。
+- `build_data.py`：批量重建全部快照（会覆盖）；`update_data.py`：**增量追踪新披露年报**（推荐）；`live_data.py`：运行时动态取数模块。
+
+### 追踪新披露的年报（增量更新）
+
+每年新年报披露后（通常为次年 3–4 月），在项目目录运行：
+
+```bash
+python update_data.py
+```
+
+脚本会自动扫描快照内 23 家公司、找出 tushare 里「已披露但快照还没有」的年报（如 2025 年报），
+拉取截至当天的行情、重算 AR/CAR 与财务摘要，增量写入 `data/`。它是**幂等**的——重复运行只补新年份，
+不会重复或覆盖已有数据。补完后 `git add data/ && git commit && git push` 即可让线上同步。
+> 注：报告期 2026 的年报要到 2027 年 1–4 月才陆续披露，届时再运行本脚本即可纳入。
 - **混合模式**：第 6 页优先读取 `data/` 快照（秒级）；用户查询的公司不在快照内时，实时调用 Tushare 拉取。
 - **搜索不依赖网络**：公司名/代码检索走 `data/stock_list.csv` 全量名单，离线秒级返回，即使云端 Tushare 抖动也能正常选到公司。
 - **token 与 key 安全**：`TUSHARE_TOKEN` 和 `DEEPSEEK_API_KEY` 只放在本地 `.env`（已 `.gitignore`）或 Streamlit Cloud 的 **Secrets** 中，绝不写入代码与仓库。

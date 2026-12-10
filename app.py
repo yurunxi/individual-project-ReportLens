@@ -449,7 +449,9 @@ with tabs[5]:
             placeholder="A 股，例如：贵州茅台 / 600519 / 000001.SZ",
         )
     with ci2:
-        live_year = st.selectbox("年报年份", list(range(2024, 2014, -1)), index=0)
+        # 年份选项由快照实际覆盖的年份生成，新增年份后自动跟随
+        _year_opts = sorted(events.year.unique().tolist(), reverse=True)
+        live_year = st.selectbox("年报年份", _year_opts, index=0)
 
     chosen = None
     q = query.strip()
