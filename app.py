@@ -17,6 +17,8 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from ai_reader import build_prompt, llm_summary, rule_based_summary  # noqa: E402
+import chatbot as cb  # noqa: E402
+import live_data as ld  # noqa: E402
 
 # 中文字体：优先用项目自带的思源黑体（云端 Linux 也能显示），否则回退系统字体
 font_path = ROOT / "fonts" / "NotoSansCJKsc-Regular.otf"
@@ -48,6 +50,33 @@ def load_all():
 
 
 events, paths, texts, ind, uni = load_all()
+
+
+def get_llm_config():
+    """读取 LLM 配置：Secrets → 环境变量 → 本地 .env。返回 (api_key, base_url, model)。"""
+    api_key = ""
+    try:
+        api_key = st.secrets.get("DEEPSEEK_API_KEY", "")
+    except Exception:  # noqa: BLE001
+        pass
+    if not api_key:
+        import os
+        api_key = os.getenv("DEEPSEEK_API_KEY", "")
+    if not api_key:
+        # 本地演示：从项目 .env 读取（部署端无此文件，自动跳过）
+        env_path = ROOT / ".env"
+        if env_path.exists():
+            for line in env_path.read_text(encoding="utf-8").splitlines():
+                if line.strip().startswith("DEEPSEEK_API_KEY"):
+                    api_key = line.split("=", 1)[1].strip().strip('"\'')
+                    break
+    base_url, model = "https://api.deepseek.com", "deepseek-chat"
+    try:
+        base_url = st.secrets.get("LLM_BASE_URL", base_url)
+        model = st.secrets.get("LLM_MODEL", model)
+    except Exception:  # noqa: BLE001
+        pass
+    return api_key, base_url, model
 
 # ---------- 侧边栏：全局筛选 ----------
 st.sidebar.title("📊 年报棱镜")
@@ -94,6 +123,7 @@ tabs = st.tabs([
     "③ 事件研究 AR/CAR",
     "④ 多行业对比",
     "⑤ 数据与方法",
+    "⑥ 实时分析 · AI 助手",
 ])
 
 # ==================================================================
@@ -187,23 +217,8 @@ with tabs[1]:
         st.markdown("#### AI 解读")
         st.caption("有 API Key 时调用大模型解读；没有 Key 时自动用规则解读（同样基于真实数字）。")
 
-        # 双模式：Secrets / 环境变量 → LLM，否则规则降级
-        api_key = ""
-        try:
-            api_key = st.secrets.get("DEEPSEEK_API_KEY", "")
-        except Exception:  # noqa: BLE001
-            pass
-        if not api_key:
-            import os
-            api_key = os.getenv("DEEPSEEK_API_KEY", "")
-
-        base_url = "https://api.deepseek.com"
-        model = "deepseek-chat"
-        try:
-            base_url = st.secrets.get("LLM_BASE_URL", base_url)
-            model = st.secrets.get("LLM_MODEL", model)
-        except Exception:  # noqa: BLE001
-            pass
+        # 双模式：Secrets / 环境变量 / .env → LLM，否则规则降级
+        api_key, base_url, model = get_llm_config()
 
         prompt = build_prompt(
             name_map.get(sel_code, sel_code),
@@ -383,3 +398,140 @@ with tabs[4]:
         f"数据快照文件：events.csv（{len(events)} 行）、car_paths.csv（{len(paths)} 行）、"
         f"annual_texts.csv（{len(texts)} 行）。token 仅本地构建脚本使用，不进入仓库与部署端。"
     )
+
+# ==================================================================
+# Tab 6 实时分析 · AI 助手
+# ==================================================================
+with tabs[5]:
+    st.subheader("自己输入一家公司和一个年份，实时分析 + 追问")
+    st.caption(
+        "不用受限于样本内公司：输入任意 A 股公司名称或代码（如「贵州茅台」或「600519.SH」），"
+        "选一个年报年份，即可实时拉取财务指标与行情、算披露前后的超额收益，并在下方和 AI 助手追问。"
+    )
+    st.info(
+        "数据策略：优先读取已上传的真实快照（秒级返回）；快照未覆盖的公司会实时调用 Tushare 拉取，"
+        "首次分析约需数秒。年报全文接口无权限，文本解读基于**真实财务指标转写**，不是原文 NLP。",
+        icon="ℹ️",
+    )
+
+    # ---- 输入区 ----
+    ci1, ci2 = st.columns([2, 1])
+    with ci1:
+        query = st.text_input(
+            "公司名称或股票代码",
+            value="",
+            placeholder="例如：贵州茅台 / 600519 / 000001.SZ",
+        )
+    with ci2:
+        live_year = st.selectbox("年报年份", list(range(2024, 2014, -1)), index=0)
+
+    chosen = None
+    if query.strip():
+        try:
+            cands = ld.search_company(query, limit=10)
+        except Exception as exc:  # noqa: BLE001
+            cands = []
+            st.warning(f"搜索失败（可能未配置 Tushare token）：{str(exc)[:100]}")
+        if cands:
+            chosen = st.selectbox(
+                "匹配到的公司（请选择）",
+                cands,
+                format_func=lambda x: f"{x['name']}（{x['ts_code']}，{x.get('industry', '')}）",
+            )
+        else:
+            st.caption("没有匹配到公司，请换个名称或代码试试。")
+
+    run = st.button("开始分析", type="primary", disabled=chosen is None, width="stretch")
+
+    if run:
+        st.session_state["live_result"] = None
+        st.session_state["live_chat"] = []
+        with st.spinner(f"正在分析 {chosen['name']} {live_year} 年报 …（首次实时拉取约数秒）"):
+            try:
+                st.session_state["live_result"] = ld.analyze(chosen["ts_code"], int(live_year))
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"分析失败：{str(exc)[:160]}")
+
+    lr = st.session_state.get("live_result")
+    if lr:
+        src_badge = "实时拉取" if lr.get("source") == "live" else "本地快照"
+        st.success(
+            f"已分析：{lr['name']}（{lr['ts_code']}）· {lr['industry']} · {lr['year']} 年报 · "
+            f"披露日 {lr['event_date']} · 数据来源：{src_badge}"
+        )
+
+        # ---- 指标卡 ----
+        k1, k2, k3, k4 = st.columns(4)
+        car_v = lr.get("car", float("nan"))
+        p_v = lr.get("p_value", float("nan"))
+        k1.metric("事件窗 CAR [−5,+5]", f"{car_v:+.2%}",
+                  delta="正向反应" if car_v > 0 else "负向反应")
+        k2.metric("p 值", f"{p_v:.3f}", "显著" if p_v < 0.05 else "不显著")
+        for col, key, label, unit in [
+            (k3, "roe", "净资产收益率", "%"),
+            (k4, "eps", "每股收益", "元"),
+        ]:
+            v = lr.get(key)
+            if v is not None and str(v) != "nan":
+                col.metric(label, f"{float(v):.2f}{unit}")
+
+        # ---- 年报摘要 ----
+        st.markdown("**年报摘要（真实财务指标转写）**")
+        st.write(lr.get("text") or "（无文本）")
+
+        # ---- CAR 路径图 ----
+        lp = lr.get("paths")
+        if lp is not None and len(lp):
+            fig, ax = plt.subplots(figsize=(9, 3.6))
+            ax.plot(lp.rel, lp.car * 100, marker="o", color="#4C78A8", linewidth=2)
+            ax.axhline(0, color="gray", linewidth=0.8)
+            ax.axvline(0, color="red", linestyle="--", alpha=0.6, label="披露日")
+            ax.set_xlabel("相对披露日的交易日")
+            ax.set_ylabel("累计超额收益 CAR（%）")
+            ax.set_title(f"{lr['name']} {lr['year']} 年报 · CAR 路径")
+            ax.legend()
+            st.pyplot(fig, width="stretch")
+
+        st.divider()
+
+        # ---- AI 对话区 ----
+        st.markdown("#### 💬 和 AI 助手聊聊这份年报")
+        st.caption("可以追问：为什么 CAR 是这个方向？ROE 说明什么？β 是什么意思？数据有哪些局限？")
+        api_key, base_url, model = get_llm_config()
+
+        if "live_chat" not in st.session_state:
+            st.session_state["live_chat"] = []
+        history = st.session_state["live_chat"]
+
+        for msg in history:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+
+        prompt = st.chat_input("输入你的问题，例如：这家公司年报披露后市场买账吗？")
+        if prompt:
+            history.append({"role": "user", "content": prompt})
+            with st.chat_message("user"):
+                st.markdown(prompt)
+            with st.chat_message("assistant"):
+                with st.spinner("AI 正在思考…"):
+                    answer = None
+                    if api_key:
+                        msgs = [{"role": "system", "content": cb.build_system_prompt(lr)}]
+                        msgs += [{"role": m["role"], "content": m["content"]} for m in history]
+                        try:
+                            answer = cb.chat(msgs, api_key, base_url, model)
+                        except Exception:  # noqa: BLE001
+                            answer = None
+                    if not answer:
+                        answer = cb.rule_based_answer(prompt, lr)
+                st.markdown(answer)
+            history.append({"role": "assistant", "content": answer})
+
+        if not api_key:
+            st.caption(
+                "当前为规则问答模式（未配置 DEEPSEEK_API_KEY）。"
+                "在 Streamlit Secrets 配好 Key 后即可解锁大模型多轮对话。"
+            )
+        if st.button("清空对话", width="content"):
+            st.session_state["live_chat"] = []
+            st.rerun()
