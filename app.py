@@ -6,7 +6,10 @@
 import sys
 from pathlib import Path
 
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -15,7 +18,13 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from ai_reader import build_prompt, llm_summary, rule_based_summary  # noqa: E402
 
-plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "PingFang SC", "Arial Unicode MS"]
+# 中文字体：优先用项目自带的思源黑体（云端 Linux 也能显示），否则回退系统字体
+font_path = ROOT / "fonts" / "NotoSansCJKsc-Regular.otf"
+if font_path.exists():
+    fm.fontManager.addfont(str(font_path))
+    plt.rcParams["font.family"] = fm.FontProperties(fname=str(font_path)).get_name()
+else:
+    plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "PingFang SC", "Arial Unicode MS"]
 plt.rcParams["axes.unicode_minus"] = False
 
 st.set_page_config(
