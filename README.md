@@ -3,7 +3,21 @@
 > 上市公司年报的文本解读与市场反应 —— 基于事件研究法的多行业分析
 > 《数据分析与可视化》课程个人项目 · 于润西 42512089
 
+**▶ 在线演示（点开即用，无需安装）：<https://individual-project-reportlens.streamlit.app>**
+
+想直接看进阶版：<https://individual-project-reportlens.streamlit.app/?mode=advanced> ｜ 基础版：<https://individual-project-reportlens.streamlit.app/?mode=basic>
+
+> 免费版应用会自动休眠，首次打开若显示「This app has gone to sleep」，点一下 **Yes, get this app back up!** 等十几秒即可。
+
 把一家上市公司的**年报经营信息**和**披露前后市场的真实反应**放在同一束光下看：这份年报说了什么、市场买不买账、同行又是什么表现。所有数字来自真实公开数据，不构成任何投资建议。
+
+### 第一次看，建议这样逛（约 5 分钟）
+
+1. 打开上面的在线演示，在入口页选 **进阶版**（想快速看懂选基础版）；
+2. 按 ① → ⑦ 顺序浏览，重点看 **③ 事件研究** 和 **⑤ 进阶分析**；
+3. 翻到 **第 6 页「实时分析 · AI 助手」**——输入任意 A 股公司（如"比亚迪"）+ 年报年份，即可现场跑一遍完整分析，并与 AI 多轮追问。
+
+> 本仓库已包含全部真实数据快照（`data/`），克隆后 `pip install -r requirements.txt && streamlit run app.py` 即可离线复现。
 
 ## 双版本设计（进入时自选）
 
