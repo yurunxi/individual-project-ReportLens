@@ -432,6 +432,14 @@ with tabs[5]:
         icon="ℹ️",
     )
 
+    # 版本自检徽章：一眼确认线上运行的是哪版快照（用于排查"本地改了线上没更新"）
+    _snap_n = len(events)
+    _snap_cos = events["ts_code"].nunique() if "ts_code" in events.columns else 0
+    st.markdown(
+        f"🔖 **数据快照版本：{_snap_n} 个年报事件 / {_snap_cos} 家公司**　"
+        "（若这里显示「55 个事件」，说明线上仍是旧版，请在 Streamlit Cloud 点 **Reboot app** 重新部署）"
+    )
+
     # ---- 输入区 ----
     ci1, ci2 = st.columns([2, 1])
     with ci1:
@@ -487,7 +495,23 @@ with tabs[5]:
                 try:
                     st.session_state["live_result"] = ld.analyze(chosen["ts_code"], int(live_year))
                 except Exception as exc:  # noqa: BLE001
-                    st.error(f"分析失败：{type(exc).__name__}: {str(exc)[:160]}")
+                    msg = str(exc)
+                    # 快照未命中 + 云端 token 无权限 → 友好降级，列出可直接分析的公司
+                    if "权限" in msg or "access" in msg.lower() or "token" in msg.lower():
+                        _names = (
+                            events.groupby("ts_code")["name"].first().tolist()
+                            if "name" in events.columns else []
+                        )
+                        _demo = "、".join(_names[:20])
+                        st.warning(
+                            f"「{chosen['name']} {live_year} 年报」不在内置快照里，"
+                            "而当前部署环境的 Tushare 接口没有行情权限，暂时无法实时拉取。\n\n"
+                            f"**可以直接分析的内置公司（{len(_names)} 家，秒级返回）：** {_demo}"
+                            + ("…" if len(_names) > 20 else "")
+                            + "\n\n上述公司输入后即可正常分析；其他公司需要在部署端配置有行情权限的 Tushare token。"
+                        )
+                    else:
+                        st.error(f"分析失败：{type(exc).__name__}: {msg[:200]}")
 
     lr = st.session_state.get("live_result")
     if lr:
