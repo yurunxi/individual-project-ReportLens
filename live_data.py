@@ -60,16 +60,21 @@ def get_pro():
     return _PRO
 
 
-def _safe(fn, **kw):
-    """带重试的接口调用，失败返回空 DataFrame。"""
-    for _ in range(3):
+def _safe(fn, label="接口", **kw):
+    """带重试的接口调用：空表或异常都重试，保留最后一次错误供诊断。
+    返回 (df, err_msg)。"""
+    last_err = ""
+    for attempt in range(3):
         try:
             df = fn(**kw)
-            if df is not None and len(df) >= 0:
-                return df
-        except Exception:  # noqa: BLE001
-            time.sleep(1.2)
-    return pd.DataFrame()
+            if df is not None and len(df) > 0:
+                return df, ""
+            last_err = f"{label}返回空数据"
+        except Exception as exc:  # noqa: BLE001
+            last_err = f"{type(exc).__name__}: {str(exc)[:120]}"
+        if attempt < 2:
+            time.sleep(1.0 * (attempt + 1))
+    return pd.DataFrame(), last_err
 
 
 # ---------------------------------------------------------------- 搜索
@@ -85,8 +90,8 @@ def load_basic():
             except Exception:  # noqa: BLE001
                 _BASIC = None
         if _BASIC is None or _BASIC.empty:
-            _BASIC = _safe(get_pro().stock_basic, exchange="", list_status="L",
-                           fields="ts_code,name,industry")
+            _BASIC, _ = _safe(get_pro().stock_basic, label="股票列表",
+                              exchange="", list_status="L", fields="ts_code,name,industry")
     return _BASIC
 
 
@@ -206,7 +211,7 @@ def _from_live(ts_code, year):
     industry = info.industry.iloc[0] if len(info) else "未分类"
 
     # 披露日：disclosure_date 的 period 参数不生效，返回全部历史，需自己按报告期筛
-    disc = _safe(pro.disclosure_date, ts_code=ts_code)
+    disc, _ = _safe(pro.disclosure_date, label="披露日期", ts_code=ts_code)
     event_date, ann_date = "", ""
     if not disc.empty and "end_date" in disc.columns:
         d2 = disc[disc.end_date.astype(str).str[4:8].eq("1231")].copy()
@@ -218,10 +223,10 @@ def _from_live(ts_code, year):
             event_date = ad if len(ad) == 8 else ann_date
 
     # 财务指标（取最新修订）
-    fina = _safe(pro.fina_indicator, ts_code=ts_code, period=f"{year}1231")
+    fina, _ = _safe(pro.fina_indicator, label="财务指标", ts_code=ts_code, period=f"{year}1231")
     if fina.empty:
-        fina = _safe(pro.fina_indicator, ts_code=ts_code,
-                     start_date=f"{year}1231", end_date=f"{year}1231")
+        fina, _ = _safe(pro.fina_indicator, label="财务指标", ts_code=ts_code,
+                        start_date=f"{year}1231", end_date=f"{year}1231")
     frow = {}
     if not fina.empty:
         if "ann_date" in fina.columns:
@@ -231,10 +236,16 @@ def _from_live(ts_code, year):
     # 行情 + 市场指数
     start = f"{year}0101"
     end = f"{min(int(year) + 2, 2026)}0630"
-    px = _safe(pro.daily, ts_code=ts_code, start_date=start, end_date=end)
-    mkt = _safe(pro.index_daily, ts_code=INDEX, start_date=start, end_date=end)
+    px, px_err = _safe(pro.daily, label=f"个股行情({ts_code})", ts_code=ts_code,
+                       start_date=start, end_date=end)
+    mkt, mkt_err = _safe(pro.index_daily, label=f"市场指数({INDEX})", ts_code=INDEX,
+                         start_date=start, end_date=end)
     if px.empty or mkt.empty:
-        raise RuntimeError("行情或指数数据为空，无法做事件研究")
+        detail = "; ".join(x for x in [px_err, mkt_err] if x)
+        raise RuntimeError(
+            f"行情或指数数据为空，无法做事件研究。原因：{detail or '接口无返回'}。"
+            "若为 token 频率限制，请稍后再试或换用快照内的公司。"
+        )
 
     px = _folded(px)
     mkt = _folded(mkt)
