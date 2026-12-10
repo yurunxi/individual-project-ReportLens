@@ -403,12 +403,13 @@ with tabs[4]:
 # Tab 6 实时分析 · AI 助手
 # ==================================================================
 with tabs[5]:
-    st.subheader("自己输入一家公司和一个年份，实时分析 + 追问")
+    st.subheader("自己输入一家 A 股公司和一个年份，实时分析 + 追问")
     st.caption(
-        "不用受限于样本内公司：输入任意 A 股公司名称或代码（如「贵州茅台」或「600519.SH」），"
+        "不用受限于样本内公司：输入任意 **A 股**公司名称或代码（如「贵州茅台」或「600519.SH」），"
         "选一个年报年份，即可实时拉取财务指标与行情、算披露前后的超额收益，并在下方和 AI 助手追问。"
     )
     st.info(
+        "**范围：仅支持 A 股**（上交所 / 深交所 / 北交所）。港股、美股暂不支持。\n\n"
         "数据策略：优先读取已上传的真实快照（秒级返回）；快照未覆盖的公司会实时调用 Tushare 拉取，"
         "首次分析约需数秒。年报全文接口无权限，文本解读基于**真实财务指标转写**，不是原文 NLP。",
         icon="ℹ️",
@@ -418,9 +419,9 @@ with tabs[5]:
     ci1, ci2 = st.columns([2, 1])
     with ci1:
         query = st.text_input(
-            "公司名称或股票代码",
+            "A 股公司名称或股票代码",
             value="",
-            placeholder="例如：贵州茅台 / 600519 / 000001.SZ",
+            placeholder="A 股，例如：贵州茅台 / 600519 / 000001.SZ",
         )
     with ci2:
         live_year = st.selectbox("年报年份", list(range(2024, 2014, -1)), index=0)
@@ -439,7 +440,10 @@ with tabs[5]:
                 format_func=lambda x: f"{x['name']}（{x['ts_code']}，{x.get('industry', '')}）",
             )
         else:
-            st.caption("没有匹配到公司，请换个名称或代码试试。")
+            st.caption(
+                "没有匹配到 **A 股**公司。本项目目前仅支持 A 股（沪/深/北交易所），"
+                "请确认公司已在 A 股上市；港股、美股暂不支持。"
+            )
 
     run = st.button("开始分析", type="primary", disabled=chosen is None, width="stretch")
 
