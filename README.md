@@ -61,4 +61,4 @@ python build_data.py
 
 ## 在线演示
 
-部署地址：（Streamlit Cloud 上线后填入）
+部署地址：https://individual-project-reportlens.streamlit.app
