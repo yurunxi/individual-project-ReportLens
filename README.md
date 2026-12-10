@@ -18,12 +18,12 @@
 
 | 文件 | 内容 | 规模 |
 |---|---|---|
-| `data/events.csv` | 55 个年报披露事件 + 事件研究结果（CAR/t/p/β） | 55 行 |
-| `data/car_paths.csv` | 每个事件的 AR/CAR 逐日路径 | 1155 行 |
-| `data/annual_texts.csv` | 财务指标转写的年报摘要文本 | 89 行 |
-| `data/industry_summary.csv` | 10 个行业的异质性汇总 | 10 行 |
+| `data/events.csv` | 年报披露事件 + 事件研究结果（CAR/t/p/β） | 115 行 |
+| `data/car_paths.csv` | 每个事件的 AR/CAR 逐日路径 | 2415 行 |
+| `data/annual_texts.csv` | 财务指标转写的年报摘要文本 | 115 行 |
+| `data/industry_summary.csv` | 16 个行业的异质性汇总 | 16 行 |
 | `data/stock_list.csv` | **全量 A 股名单**（代码/名称/行业），供第 6 页离线搜索 | 5583 行 |
-| `data/universe.csv` / `market.csv` | 样本股与市场指数 | — |
+| `data/universe.csv` / `market.csv` | 23 只样本股与市场指数 | — |
 
 - 行情、行业、财务指标、披露日期来自 **Tushare Pro** 公开接口；市场基准为 **沪深300（000300.SH）**。
 - `build_data.py` 是本地数据构建脚本（批量预生成快照）；`live_data.py` 是运行时的动态取数模块。
