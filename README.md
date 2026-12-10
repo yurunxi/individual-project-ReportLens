@@ -3,9 +3,9 @@
 > 上市公司年报的文本解读与市场反应 —— 基于事件研究法的多行业分析
 > 《数据分析与可视化》课程个人项目 · 于润西 42512089
 
-**▶ 在线演示（点开即用，无需安装）：<https://individual-project-reportlens.streamlit.app>**
+**▶ 在线演示（点开即用，无需安装）：<https://individual-project-reportlens-bfkalg3fcabwrhhdwyojyd.streamlit.app>**
 
-想直接看进阶版：<https://individual-project-reportlens.streamlit.app/?mode=advanced> ｜ 基础版：<https://individual-project-reportlens.streamlit.app/?mode=basic>
+想直接看进阶版：<https://individual-project-reportlens-bfkalg3fcabwrhhdwyojyd.streamlit.app/?mode=advanced> ｜ 基础版：<https://individual-project-reportlens-bfkalg3fcabwrhhdwyojyd.streamlit.app/?mode=basic>
 
 > 免费版应用会自动休眠，首次打开若显示「This app has gone to sleep」，点一下 **Yes, get this app back up!** 等十几秒即可。
 
@@ -129,4 +129,4 @@ python build_data.py
 
 ## 在线演示
 
-部署地址：https://individual-project-reportlens.streamlit.app
+部署地址：https://individual-project-reportlens-bfkalg3fcabwrhhdwyojyd.streamlit.app
