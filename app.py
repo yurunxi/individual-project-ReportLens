@@ -427,34 +427,47 @@ with tabs[5]:
         live_year = st.selectbox("年报年份", list(range(2024, 2014, -1)), index=0)
 
     chosen = None
-    if query.strip():
+    q = query.strip()
+    if q:
         try:
-            cands = ld.search_company(query, limit=10)
+            cands = ld.search_company(q, limit=10)
         except Exception as exc:  # noqa: BLE001
             cands = []
-            st.error(f"搜索失败：{type(exc).__name__}: {str(exc)[:160]}")
+            st.warning(f"名单检索异常（{type(exc).__name__}），可直接输入股票代码分析。")
         if cands:
             chosen = st.selectbox(
-                "匹配到的公司（请选择）",
+                "匹配到的公司（默认选第一个，可直接分析）",
                 cands,
                 format_func=lambda x: f"{x['name']}（{x['ts_code']}，{x.get('industry', '')}）",
             )
         else:
-            st.caption(
-                "没有匹配到 **A 股**公司。本项目目前仅支持 A 股（沪/深/北交易所），"
-                "请确认公司已在 A 股上市；港股、美股暂不支持。"
-            )
+            # 没匹配到名称，但输入是 6 位 A 股代码时，允许按代码直接分析
+            digits = "".join(ch for ch in q if ch.isdigit())
+            if len(digits) == 6:
+                prefix = "SH" if digits[0] in "69" else ("BJ" if digits[0] in "48" else "SZ")
+                code = f"{digits}.{prefix}"
+                chosen = {"ts_code": code, "name": code, "industry": "待识别"}
+                st.caption(f"按股票代码解析为 **{code}**，可直接点『开始分析』。")
+            else:
+                st.caption(
+                    "没找到匹配的 **A 股**公司，也没识别出股票代码。本项目仅支持 A 股"
+                    "（沪/深/北交易所）；请输入中文公司名（如「比亚迪」）或 6 位代码（如「002594」）。"
+                )
 
-    run = st.button("开始分析", type="primary", disabled=chosen is None, width="stretch")
+    # 只要有输入就允许点按钮，不再因候选为空而卡死
+    run = st.button("开始分析", type="primary", disabled=not bool(q), width="stretch")
 
     if run:
-        st.session_state["live_result"] = None
-        st.session_state["live_chat"] = []
-        with st.spinner(f"正在分析 {chosen['name']} {live_year} 年报 …（首次实时拉取约数秒）"):
-            try:
-                st.session_state["live_result"] = ld.analyze(chosen["ts_code"], int(live_year))
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"分析失败：{str(exc)[:160]}")
+        if chosen is None:
+            st.warning("请先输入能识别的 A 股公司名或 6 位股票代码，再点『开始分析』。")
+        else:
+            st.session_state["live_result"] = None
+            st.session_state["live_chat"] = []
+            with st.spinner(f"正在分析 {chosen['name']} {live_year} 年报 …（首次实时拉取约数秒）"):
+                try:
+                    st.session_state["live_result"] = ld.analyze(chosen["ts_code"], int(live_year))
+                except Exception as exc:  # noqa: BLE001
+                    st.error(f"分析失败：{type(exc).__name__}: {str(exc)[:160]}")
 
     lr = st.session_state.get("live_result")
     if lr:

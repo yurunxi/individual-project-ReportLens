@@ -74,26 +74,50 @@ def _safe(fn, **kw):
 
 # ---------------------------------------------------------------- 搜索
 def load_basic():
-    """全国 A 股基础信息（模块级缓存）。"""
+    """全国 A 股基础信息：优先读随仓库上传的本地名单（离线可用、秒级），
+    本地名单缺失时才回退实时调 tushare。模块级缓存。"""
     global _BASIC
     if _BASIC is None:
-        _BASIC = _safe(get_pro().stock_basic, exchange="", list_status="L",
-                       fields="ts_code,name,industry")
+        local = DATA / "stock_list.csv"
+        if local.exists():
+            try:
+                _BASIC = pd.read_csv(local, dtype=str)
+            except Exception:  # noqa: BLE001
+                _BASIC = None
+        if _BASIC is None or _BASIC.empty:
+            _BASIC = _safe(get_pro().stock_basic, exchange="", list_status="L",
+                           fields="ts_code,name,industry")
     return _BASIC
 
 
+def _norm_code(q):
+    """把用户输入的代码归一化成可匹配的形式（去空格、大写、补后缀）。"""
+    s = str(q).strip().upper().replace(" ", "")
+    digits = "".join(ch for ch in s if ch.isdigit())
+    return s, digits
+
+
 def search_company(query, limit=8):
-    """按公司名或代码模糊搜索，返回 [{ts_code,name,industry}]。"""
+    """按公司名或代码模糊搜索，返回 [{ts_code,name,industry}]。
+    支持：中文名片段、完整/部分代码（002594、002594.SZ）。"""
     q = (query or "").strip()
     if not q:
         return []
     b = load_basic()
     if b is None or b.empty:
         return []
-    qu = q.upper()
-    hit = b[b.ts_code.str.upper().str.contains(qu, na=False)
-            | b.name.str.contains(q, na=False)]
-    return hit.head(limit)[["ts_code", "name", "industry"]].to_dict("records")
+    s, digits = _norm_code(q)
+    code_col = b["ts_code"].astype(str).str.upper()
+    name_col = b["name"].astype(str)
+    if len(digits) >= 4:
+        # 代码优先：只按数字部分匹配，命中最靠前的优先
+        hit = b[code_col.str.contains(digits, na=False)]
+        if hit.empty:
+            hit = b[name_col.str.contains(q, na=False)]
+    else:
+        hit = b[name_col.str.contains(q, na=False) | code_col.str.contains(s, na=False)]
+    cols = [c for c in ["ts_code", "name", "industry"] if c in hit.columns]
+    return hit.head(limit)[cols].to_dict("records")
 
 
 # ---------------------------------------------------------------- 快照
