@@ -431,7 +431,7 @@ with tabs[5]:
             cands = ld.search_company(query, limit=10)
         except Exception as exc:  # noqa: BLE001
             cands = []
-            st.warning(f"搜索失败（可能未配置 Tushare token）：{str(exc)[:100]}")
+            st.error(f"搜索失败：{type(exc).__name__}: {str(exc)[:160]}")
         if cands:
             chosen = st.selectbox(
                 "匹配到的公司（请选择）",

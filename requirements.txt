@@ -6,3 +6,10 @@ jieba>=0.42
 scipy>=1.10
 tushare>=1.4
 requests>=2.28
+# tushare 运行所需但未在其依赖声明中完整列出的包（缺 six 会导致 "No module named 'six'"）
+six>=1.16
+lxml>=4.9
+beautifulsoup4>=4.11
+simplejson>=3.17
+websocket-client>=1.5
+tqdm>=4.60
